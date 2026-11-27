@@ -1,0 +1,29 @@
+import {useState} from 'react';
+import {Plus,ArrowUpRight} from 'lucide-react';
+import {api,date} from './api';
+import {useApp,useData,Loading,ErrorBox,Modal} from './components';
+import {wishLabels} from './portal';
+import type {Resource,Wish,AppItem} from './types';
+
+export function CommunityAdmin({apps}:{apps:AppItem[]}){
+  const {user,toast}=useApp();const [revision,setRevision]=useState(0);const [resource,setResource]=useState<Resource|null|undefined>(undefined);const [wish,setWish]=useState<Wish|null>(null);
+  const {data,error,loading}=useData<{wishes:Wish[];resources:Resource[]}>(`/admin/community?r=${revision}`);
+  const done=()=>{setWish(null);setResource(undefined);setRevision(n=>n+1);toast('内容与处理进展已保存');};
+  if(loading)return <Loading/>;if(error)return <ErrorBox error={error}/>;
+  return <section className="community-admin"><div className="section-title"><h2>软件心愿与处理进展</h2><p>审核后公开，已实现需关联真实的已发布 PC 作品。</p></div>{data?.wishes.length?data.wishes.map(w=><article className="panel" key={w.id}><div className="section-title"><h3>{w.title}</h3><span className={`wish-state ${w.status}`}>{wishLabels[w.status]}</span></div><p>{w.body}</p><small>{w.author} · {w.category_name} · {w.votes} 人支持 · {date(w.created_at)}</small>{w.reply&&<p className="wish-reply">{w.reply}</p>}<div className="inline-actions">{w.user_id!==user?.id?<button className="btn small" onClick={()=>setWish(w)}>处理与回复</button>:<small>自己的心愿由另一位成员处理</small>}{w.app&&<a className="text-link" href={`/apps/${w.app.slug}`}>查看作品<ArrowUpRight size={15}/></a>}</div></article>):<p className="panel">还没有提交的软件心愿。</p>}
+  <div className="section-title"><h2>工具与资源导航</h2>{['admin','editor'].includes(user?.role||'')&&<button className="btn" onClick={()=>setResource(null)}><Plus size={16}/>新增资源</button>}</div>{data?.resources.map(r=><article className="panel content-row" key={r.id}><div><h3>{r.title}</h3><p>{r.provider} · 核查 {r.checked_at} · {r.enabled?'已公开':'已隐藏'}</p></div>{['admin','editor'].includes(user?.role||'')&&<button className="btn small" onClick={()=>setResource(r)}>编辑</button>}</article>)}
+  {resource!==undefined&&<Modal title={resource?'编辑工具资源':'新增工具资源'} onClose={()=>setResource(undefined)}><ResourceForm initial={resource||undefined} onDone={done}/></Modal>}
+  {wish&&<Modal title={`处理心愿：${wish.title}`} onClose={()=>setWish(null)}><WishReview initial={wish} apps={apps} onDone={done}/></Modal>}
+  </section>;
+}
+function ResourceForm({initial,onDone}:{initial?:Resource;onDone:()=>void}){
+  const [error,setError]=useState('');const [busy,setBusy]=useState(false);
+  return <form className="form" onSubmit={async e=>{e.preventDefault();const f=new FormData(e.currentTarget);setError('');setBusy(true);try{await api('/admin/resources','POST',{id:initial?.id,slug:f.get('slug'),title:f.get('title'),provider:f.get('provider'),summary:f.get('summary'),url:f.get('url'),kind:f.get('kind'),audience:f.get('audience'),tags:f.get('tags'),checked_at:f.get('checked_at'),enabled:f.get('enabled')==='on'});onDone();}catch(err){setError((err as Error).message);}finally{setBusy(false);}}}>
+    <label>链接标识<input name="slug" defaultValue={initial?.slug} required pattern="[a-z0-9-]{3,80}"/></label><label>标题<input name="title" required minLength={3} maxLength={100} defaultValue={initial?.title}/></label><label>提供者<input name="provider" required minLength={2} maxLength={100} defaultValue={initial?.provider}/></label><label>用途说明<textarea name="summary" required minLength={10} maxLength={1000} defaultValue={initial?.summary}/></label><label>官方 HTTPS 链接<input name="url" type="url" required maxLength={1000} defaultValue={initial?.url}/></label>
+    <div className="form-row"><label>资源类型<select name="kind" defaultValue={initial?.kind||'tool'}><option value="tool">工具</option><option value="learning">学习</option><option value="support">使用与排错</option><option value="distribution">分发</option></select></label><label>使用人群<select name="audience" defaultValue={initial?.audience||'developer'}><option value="developer">开发者</option><option value="user">电脑使用者</option></select></label></div><label>标签（用“ · ”分隔）<input name="tags" defaultValue={initial?.tags||''} maxLength={200}/></label><label>入口核查日期<input name="checked_at" type="date" required defaultValue={initial?.checked_at||''}/></label><label className="checkbox"><input name="enabled" type="checkbox" defaultChecked={initial?!!initial.enabled:true}/>在资源导航公开</label><ErrorBox error={error}/><button className="btn primary" disabled={busy}>{busy?'正在保存…':'保存资源'}</button>
+  </form>;
+}
+function WishReview({initial,apps,onDone}:{initial:Wish;apps:AppItem[];onDone:()=>void}){
+  const [error,setError]=useState('');const [busy,setBusy]=useState(false);
+  return <form className="form" onSubmit={async e=>{e.preventDefault();const f=new FormData(e.currentTarget);setError('');setBusy(true);try{await api(`/admin/wishes/${initial.id}`,'POST',{status:f.get('status'),reply:f.get('reply'),app_id:f.get('app_id')||null});onDone();}catch(err){setError((err as Error).message);}finally{setBusy(false);}}}><p>{initial.body}</p><label>处理状态<select name="status" defaultValue={initial.status==='pending'?'open':initial.status}>{Object.entries(wishLabels).filter(([k])=>k!=='pending').map(([k,t])=><option key={k} value={k}>{t}</option>)}</select></label><label>回复与进展说明<textarea name="reply" required minLength={10} maxLength={3000} rows={5} defaultValue={initial.reply} placeholder="说明核验结果、下一步或对应作品。不要承诺未安排的开发期限。"/></label><label>关联已发布 PC 作品<select name="app_id" defaultValue={initial.app?.id||''}><option value="">暂未关联（已实现状态必须选择）</option>{apps.filter(a=>a.status==='published'&&a.devices.includes('pc')).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label><ErrorBox error={error}/><button className="btn primary" disabled={busy}>{busy?'正在保存…':'保存处理进展'}</button></form>;
+}

@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.data/
+.env
+.qa-data/
+.runtime-tmp/
+.npm-cache/
+*.tsbuildinfo
+coverage/
+artifacts/
+*.log
+# WorkBuddy 内部标记与工作记忆，不随源码发布
+.wbapp_*.genie
+.workbuddy/
