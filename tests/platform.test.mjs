@@ -30,7 +30,34 @@ test('chunk upload: resume, immutable chunks, missing chunks, hash validation an
 
 test('malformed, mismatched and dependent HAPs fail without public assets',async t=>{const e=await setup(t);const owner=await e.account('owner@test.dev','测试作者');for(const [i,file]of [Buffer.from('not a zip'),hap(2,{bundle:'com.wrong.app'}),hap(3,{devices:['phone']}),hap(4,{dependencies:[{moduleName:'extra'}]})].entries()){const {v}=await draft(e,owner,i+1);const u=await upload(e,owner,v,file);await owner.post(`/api/uploads/${u.id}/complete`).expect(422);assert.equal(e.db.prepare('SELECT COUNT(*) AS n FROM assets WHERE version_id=?').get(v.id).n,0);}await request(e.app).get('/api/apps').expect(200).then(r=>assert.equal(r.body.total,0));});
 
-test('review: independent ownership checks, evidence, published immutability and production gate',async t=>{const e=await setup(t);const owner=await e.account('owner@test.dev','测试作者','reviewer');const reviewer=await e.account('review@test.dev','独立审核','reviewer');const {a,v}=await draft(e,owner);const u=await upload(e,owner,v);await owner.post(`/api/uploads/${u.id}/complete`).expect(200);await owner.post(`/api/apps/${a.id}/submit`).expect(200);const body={action:'approve',ownership:true,note:'这是审核结论，包内元数据已经核对。',evidence};await owner.post(`/api/admin/apps/${a.id}/review`,body).expect(403);await reviewer.post(`/api/admin/apps/${a.id}/review`,{...body,ownership:false}).expect(422);await reviewer.post(`/api/admin/apps/${a.id}/review`,{...body,evidence:''}).expect(422);e.config.production=true;await reviewer.post(`/api/admin/apps/${a.id}/review`,body).expect(422);e.config.production=false;await reviewer.post(`/api/admin/apps/${a.id}/review`,body).expect(200);await owner.patch(`/api/apps/${a.id}`,input).expect(200);assert.equal(e.db.prepare("SELECT COUNT(*) AS n FROM app_changes WHERE app_id=? AND status='pending'").get(a.id).n,1);await owner.post(`/api/admin/apps/${a.id}/review`,body).expect(403);await reviewer.post(`/api/admin/apps/${a.id}/review`,body).expect(409);assert.equal(balance(e.db,owner.user.id).pending,100);});
+test('review: ownership evidence, self-review allowed, published immutability and production gate',async t=>{const e=await setup(t);const owner=await e.account('owner@test.dev','测试作者','reviewer');const reviewer=await e.account('review@test.dev','独立审核','reviewer');const {a,v}=await draft(e,owner);const u=await upload(e,owner,v);await owner.post(`/api/uploads/${u.id}/complete`).expect(200);await owner.post(`/api/apps/${a.id}/submit`).expect(200);const body={action:'approve',ownership:true,note:'这是审核结论，包内元数据已经核对。',evidence};
+// 自审不等于放水：归属声明、人工证据与生产环境校验照旧。
+await owner.post(`/api/admin/apps/${a.id}/review`,{...body,ownership:false}).expect(422);
+await owner.post(`/api/admin/apps/${a.id}/review`,{...body,evidence:''}).expect(422);
+await reviewer.post(`/api/admin/apps/${a.id}/review`,{...body,ownership:false}).expect(422);
+e.config.production=true;await owner.post(`/api/admin/apps/${a.id}/review`,body).expect(422);e.config.production=false;
+// 具备审核权限的作者可以审核自己的作品，审核记录标记为自审。
+await owner.post(`/api/admin/apps/${a.id}/review`,body).expect(200);
+assert.equal(e.db.prepare('SELECT status FROM apps WHERE id=?').get(a.id).status,'published');
+const audit=e.db.prepare("SELECT details FROM audits WHERE action='review.approve' AND object_id=? ORDER BY rowid DESC").get(a.id);
+assert.equal(JSON.parse(audit.details).self,true);
+await owner.patch(`/api/apps/${a.id}`,input).expect(200);
+assert.equal(e.db.prepare("SELECT COUNT(*) AS n FROM app_changes WHERE app_id=? AND status='pending'").get(a.id).n,1);
+await reviewer.post(`/api/admin/apps/${a.id}/review`,body).expect(409);
+assert.equal(balance(e.db,owner.user.id).pending,100);});
+
+test('metadata self-review: author with reviewer role approves own pending changes',async t=>{const e=await setup(t);const owner=await e.account('owner@test.dev','测试作者','reviewer');const {a,v}=await draft(e,owner);const u=await upload(e,owner,v);await owner.post(`/api/uploads/${u.id}/complete`).expect(200);await owner.post(`/api/apps/${a.id}/submit`).expect(200);
+const body={action:'approve',ownership:true,note:'核对包内元数据与分发授权信息。',evidence};
+await owner.post(`/api/admin/apps/${a.id}/review`,body).expect(200);
+const changed={...input,name:'自审后的新名称',summary:'作者本人审核后更新的应用简介'};
+await owner.patch(`/api/apps/${a.id}`,changed).expect(200);
+const pending=e.db.prepare("SELECT * FROM app_changes WHERE app_id=? AND status='pending'").get(a.id);
+assert.equal((await request(e.app).get(`/api/apps/${a.id}`)).body.name,input.name);
+await owner.post(`/api/admin/changes/${pending.id}`,{approved:true,note:'作者本人核对新资料与作品一致，确认更新。'}).expect(200);
+assert.equal((await request(e.app).get(`/api/apps/${a.id}`)).body.name,changed.name);
+const audit=e.db.prepare("SELECT details FROM audits WHERE action='metadata.review' AND object_id=? ORDER BY rowid DESC").get(pending.id);
+assert.equal(JSON.parse(audit.details).self,true);
+await owner.post(`/api/admin/changes/${pending.id}`,{approved:true,note:'重复审核同一份资料必须拒绝。'}).expect(404);});
 
 test('download: HEAD and failed ranges ignored, same-actor dedupe, new version and pause revocation',async t=>{const e=await setup(t);const owner=await e.account('owner@test.dev','测试作者');const reviewer=await e.account('review@test.dev','独立审核','reviewer');const p=await publish(e,owner,reviewer);const d=(await owner.post(`/api/assets/${p.assetId}/download`).expect(200)).body;await owner.agent.head(d.url).expect(200);await owner.agent.get(d.url).set('Range','bytes=999999-').expect(416);assert.equal(e.db.prepare("SELECT COUNT(*) AS n FROM events WHERE kind='download'").get().n,0);await owner.agent.get(d.url).set('Range','bytes=0-99').expect(206).expect('Content-Length','100');await owner.agent.get(d.url).set('Range','bytes=100-').expect(206);const d2=(await owner.post(`/api/assets/${p.assetId}/download`).expect(200)).body;await owner.agent.get(d2.url).expect(200);assert.equal(e.db.prepare("SELECT COUNT(*) AS n FROM events WHERE kind='download'").get().n,1);await request(e.app).get(d.url).expect(403);const next=await publish(e,owner,reviewer,2);const d3=(await owner.post(`/api/assets/${next.assetId}/download`).expect(200)).body;await owner.agent.get(d3.url).expect(200);assert.equal(e.db.prepare("SELECT COUNT(*) AS n FROM events WHERE kind='download'").get().n,2);await reviewer.post(`/api/admin/apps/${p.a.id}/review`,{action:'pause',freeze:true,note:'临时暂停应用，核查运行过程的兼容问题。'}).expect(200);await owner.agent.get(d3.url).expect(404);await owner.post(`/api/assets/${next.assetId}/download`).expect(404);assert.equal(balance(e.db,owner.user.id).pending,0);});
 

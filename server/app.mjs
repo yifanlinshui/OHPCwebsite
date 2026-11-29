@@ -11,6 +11,7 @@ import { serializeApp,updateAppDetails,bundleConflict,stats,rankings,seedContent
 import { fileRoutes } from './files.mjs';
 import { syncStore } from './store.mjs';
 import { fetchStorePreview } from './appgallery.mjs';
+import { autoReviewApp } from './autoreview.mjs';
 import { adminRoutes } from './moderation.mjs';
 
 export function createApp(db,config) {
@@ -103,12 +104,20 @@ export function createApp(db,config) {
     const previous=db.prepare('SELECT MAX(version_code) AS n FROM versions WHERE app_id=? AND device=? AND channel=?').get(a.id,p.device,p.channel);ensure(!previous.n||p.version_code>previous.n,409,'版本号必须递增');
     const key=id();db.prepare('INSERT INTO versions(id,app_id,version_name,version_code,channel,device,changelog,install_guide,pc_notes,status,review_note,created_at,published_at,install_method) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(key,a.id,p.version_name,p.version_code,p.channel,p.device,p.changelog,p.install_guide,p.pc_notes,'draft','',config.timestamp(),null,p.install_method);res.status(201).json(db.prepare('SELECT * FROM versions WHERE id=?').get(key));
   });
-  app.post('/api/apps/:id/submit',auth,(req,res)=>{
+  app.post('/api/apps/:id/submit',auth,async(req,res)=>{
     const a=ownApp(req.params.id,req.user);ensure(['draft','rejected','published'].includes(a.status),409,'当前状态不能提交');
     const drafts=db.prepare("SELECT * FROM versions WHERE app_id=? AND status IN ('draft','rejected')").all(a.id);
     ensure(drafts.length||a.store_url||a.source_url,422,'请上传版本，或填写正式商店 / 开源项目链接');
     for(const v of drafts)ensure(db.prepare("SELECT 1 FROM assets WHERE version_id=? AND check_status='passed'").get(v.id),422,'每个待发布版本必须完成包校验');
-    transaction(db,()=>{if(a.status!=='published')db.prepare("UPDATE apps SET status='pending',updated_at=?,review_note='' WHERE id=?").run(config.timestamp(),a.id);for(const v of drafts)db.prepare("UPDATE versions SET status='pending',review_note='' WHERE id=?").run(v.id);audit(db,config,req.user,'app.submit',a.id);});res.json({ok:true});
+    transaction(db,()=>{if(a.status!=='published')db.prepare("UPDATE apps SET status='pending',updated_at=?,review_note='' WHERE id=?").run(config.timestamp(),a.id);for(const v of drafts)db.prepare("UPDATE versions SET status='pending',review_note='' WHERE id=?").run(v.id);audit(db,config,req.user,'app.submit',a.id);});
+    // 纯商店条目先跑机器审核：全部通过直接发布，否则保持 pending 并把原因写进审核备注。
+    const auto=await autoReviewApp(db,config,db.prepare('SELECT * FROM apps WHERE id=?').get(a.id),req.user);
+    res.json({ok:true,auto});
+  });
+  app.post('/api/apps/:id/withdraw',auth,(req,res)=>{
+    const a=ownApp(req.params.id,req.user);ensure(a.status==='pending',409,'只有待审核的作品可以撤回提审');
+    transaction(db,()=>{db.prepare("UPDATE apps SET status='draft',updated_at=?,review_note='' WHERE id=?").run(config.timestamp(),a.id);db.prepare("UPDATE versions SET status='draft',review_note='' WHERE app_id=? AND status='pending'").run(a.id);audit(db,config,req.user,'app.withdraw',a.id);});
+    res.json({ok:true,status:'draft'});
   });
   app.post('/api/apps/:id/events',(req,res)=>{
     const a=visibleApp(req.params.id,req.user,true);const kind=z.enum(['view','store_jump']).parse(req.body.kind);if(kind==='store_jump')ensure(a.store_url,422,'应用未提供商店链接');

@@ -53,6 +53,7 @@ export function normalizeDetail(data, { now = new Date() } = {}) {
   const refs = header.refs_app || {};
   const intro = first('appdetailintrocard') || {};
   const preview = first('appdetailpreviewcard') || {};
+  const about = first('appdetailaboutcard') || {};
   const warnings = [];
 
   const packageName = text(refs.packageName);
@@ -109,6 +110,18 @@ export function normalizeDetail(data, { now = new Date() } = {}) {
     source: {
       appId,
       packageName,
+      versionCode: text(refs.versionCode),
+      // 自动审核用到的商店信号：开发者主体、上架状态、年龄分级、风控提示、隐私政策与权限清单。
+      // 开发者主体名在卡片 list 层级（header.developer），refs_app 里没有该字段。
+      developer: text(header.developer || refs.developer),
+      appPhase: Number.isFinite(Number(refs.appPhase)) ? Number(refs.appPhase) : null,
+      // appPhase 语义未公开（抖音=9、律典=0 都是在架应用），改用下载按钮状态判断可下载。
+      btnDisable: Number.isFinite(Number(refs.adaptInfo?.btnDisable)) ? Number(refs.adaptInfo.btnDisable) : null,
+      minAge: Number.isFinite(Number(refs.minAge)) ? Number(refs.minAge) : null,
+      riskMessage: text(intro.riskMessage),
+      privacyUrl: text(about.appPrivacy?.privacyUrl),
+      permissionCount: Array.isArray(about.appPermission?.permissionList) ? about.appPermission.permissionList.length : 0,
+      kindName: text(refs.kindName),
       traceId: text(data?.['AG-TraceId'] || data?.traceId),
       fetchedAt: now.toISOString(),
     },
@@ -176,7 +189,8 @@ function createClient(fetcher) {
     const r = await post('/edge/harmony/page-detail', {
       pageNum: 1,
       pageSize: 100,
-      pageId: `webAgPackage|${target.packageName || target.appId}`,
+      // 包名走 webAgPackage，应用 ID（C 开头）走 webAgAppDetail；混用会返回 102 / 2020160101。
+      pageId: target.packageName ? `webAgPackage|${target.packageName}` : `webAgAppDetail|${target.appId}`,
       clientPackage: CLIENT_PACKAGE,
       accountZone: 'CN',
       zone: '',
