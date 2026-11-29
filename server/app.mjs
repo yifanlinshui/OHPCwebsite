@@ -5,18 +5,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { z,ZodError } from 'zod';
-import { id,hash,ensure,json,HttpError,passwordHash,passwordMatches,parseCookies,cookie,visitor,publicUser,appSchema,versionSchema,safeUrl } from './security.mjs';
+import { id,hash,ensure,json,HttpError,passwordHash,passwordMatches,parseCookies,cookie,visitor,publicUser,appSchema,versionSchema,safeUrl,STORE_IMAGE } from './security.mjs';
 import { transaction } from './db.mjs';
 import { serializeApp,updateAppDetails,bundleConflict,stats,rankings,seedContent,audit,notify,grant,settleRewards,balance,quota,claimBenefit } from './domain.mjs';
 import { fileRoutes } from './files.mjs';
 import { syncStore } from './store.mjs';
+import { fetchStorePreview } from './appgallery.mjs';
 import { adminRoutes } from './moderation.mjs';
 
 export function createApp(db,config) {
   const app=express();seedContent(db,config);if(config.trustProxy)app.set('trust proxy',1);
   app.disable('x-powered-by');
   app.use((req,res,next)=>{
-    res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"});
+    res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://appimg-drcn.dbankcdn.com; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"});
     if(config.production)res.set('Strict-Transport-Security','max-age=31536000');
     const cookies=parseCookies(req);req.user=null;req.session=null;
     if(cookies.ohpc_session){const session=db.prepare('SELECT * FROM sessions WHERE token_hash=? AND expires_at>?').get(hash(cookies.ohpc_session),config.timestamp());if(session){req.session=session;req.user=db.prepare('SELECT * FROM users WHERE id=?').get(session.user_id);}}
@@ -42,10 +43,11 @@ export function createApp(db,config) {
   const ownedVersion=(key,user)=>{const v=db.prepare('SELECT * FROM versions WHERE id=?').get(key);ensure(v,404,'版本不存在');ownApp(v.app_id,user);return v;};
   const appInput=(req)=>{
     const input=appSchema.parse(req.body);ensure(db.prepare('SELECT 1 FROM categories WHERE id=?').get(input.category_id),422,'分类不存在');
-    for(const key of [input.icon_key,...input.screenshots].filter(Boolean))ensure(db.prepare('SELECT 1 FROM media WHERE key=? AND owner_id=?').get(key,req.user.id),422,'请使用自己上传的图片');return input;
+    for(const key of [input.icon_key,...input.screenshots].filter(v=>v&&!STORE_IMAGE.test(v)))ensure(db.prepare('SELECT 1 FROM media WHERE key=? AND owner_id=?').get(key,req.user.id),422,'请使用自己上传的图片');return input;
   };
   const context={db,config,auth,privileged,visibleApp,ownApp,ownedVersion};
   const rate=new Map();
+  const previewRate=new Map();
   const authRate=(req,res,next)=>{const key=req.ip;const now=config.now().getTime();const old=rate.get(key)||{time:now,count:0};if(now-old.time>900000){old.time=now;old.count=0;}old.count++;rate.set(key,old);if(rate.size>10000)for(const [k,v]of rate)if(now-v.time>900000)rate.delete(k);if(old.count>25)return next(new HttpError(429,'尝试次数过多，请稍后重试'));next();};
   const signIn=(user,res)=>{const token=crypto.randomBytes(32).toString('hex');const csrf=crypto.randomBytes(24).toString('hex');db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(hash(token),user.id,csrf,new Date(config.now().getTime()+7*86400000).toISOString());cookie(res,'ohpc_session',token,config);res.json({user:publicUser(user),csrf});};
   app.get('/api/health',(req,res)=>res.json({ok:true,version:'0.1.0'}));
@@ -76,6 +78,13 @@ export function createApp(db,config) {
     const feedback=db.prepare('SELECT f.*,u.name AS author FROM feedback f JOIN users u ON u.id=f.user_id WHERE app_id=? ORDER BY created_at DESC LIMIT 100').all(a.id);
     const tests=db.prepare(`SELECT t.*,u.name AS author,s.sha256,v.version_name,v.device AS tested_device,a.owner_id FROM tests t JOIN users u ON u.id=t.tester_id JOIN assets s ON s.id=t.asset_id JOIN versions v ON v.id=s.version_id JOIN apps a ON a.id=t.app_id WHERE t.app_id=? ${own?'':"AND t.status='approved'"} ORDER BY t.created_at DESC`).all(a.id).map(t=>({...t,checks:json(t.checks,{})}));
     res.json({...serializeApp(db,a,req.user),versions,feedback,tests,metadata_pending:own?!!db.prepare("SELECT 1 FROM app_changes WHERE app_id=? AND status='pending'").get(a.id):false});
+  });
+  app.post('/api/apps/store-preview',auth,async(req,res)=>{
+    const url=z.string().trim().min(1).max(1000).parse(req.body?.url);const now=config.now().getTime();
+    ensure(now-(previewRate.get(req.user.id)||0)>=30000,429,'商店链接解析过于频繁，请 30 秒后再试');
+    previewRate.set(req.user.id,now);if(previewRate.size>5000)for(const [k,t]of previewRate)if(now-t>30000)previewRate.delete(k);
+    try{res.json(await fetchStorePreview(url,{fetcher:config.appgalleryFetcher||globalThis.fetch,now:config.now}));}
+    catch(error){if(error instanceof HttpError&&error.status===422)previewRate.delete(req.user.id);throw error;}
   });
   app.post('/api/apps',auth,(req,res)=>{
     const p=appInput(req);ensure(!bundleConflict(db,p),409,'同包名及设备项目已存在，请联系管理员认领');

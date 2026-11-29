@@ -1,7 +1,8 @@
 import { id,ensure } from './security.mjs';
 import { audit } from './domain.mjs';
 
-// Only Huawei's public page is fetched. No undocumented API, cookies or bypasses.
+// 定时同步只读华为的公开页面：不跟随跳转、不复用登录态。
+// 用户主动点「从商店链接自动填写」时的资料预填走 server/appgallery.mjs 的商店接口，两者互不影响。
 export async function fetchPublicMetrics(url,fetcher=fetch) {
   const parsed=new URL(url);ensure(parsed.protocol==='https:'&&parsed.hostname==='appgallery.huawei.com'&&!parsed.port&&!parsed.username&&!parsed.password,422,'只支持华为应用商店标准 HTTPS 链接');
   const response=await fetcher(parsed.href,{redirect:'manual',signal:AbortSignal.timeout(15000),headers:{'User-Agent':'OHPC-Metadata/1.0','Accept':'text/html'}});

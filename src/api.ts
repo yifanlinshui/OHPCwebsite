@@ -5,6 +5,9 @@ export async function api<T>(url:string,method='GET',body?:unknown):Promise<T>{
   const data=await response.json().catch(()=>{throw new Error('服务连接暂时中断，请稍后刷新页面重试');});if(!response.ok)throw new Error(data.error||'请求失败');return data as T;
 }
 export async function uploadImage(file:File){const r=await fetch('/api/media',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-CSRF-Token':csrf},body:file});const data=await r.json();if(!r.ok)throw new Error(data.error);return data as {key:string;url:string};}
+// 图片既可能是本站上传的 media key，也可能是华为应用商店 CDN 的绝对地址。
+export const mediaSrc=(key:string)=>!key?'':/^https:\/\//i.test(key)?key:`/media/${key}`;
+export type StorePreview={fields:{name?:string;bundle_name?:string;summary?:string;description?:string;store_url?:string};icon_url:string;screenshots:string[];source:{appId:string;packageName:string;traceId:string;fetchedAt:string};warnings:string[]};
 export function uploadChunk(uploadId:string,index:number,blob:Blob,onProgress:(n:number)=>void,signal:AbortSignal){
   return new Promise<void>((resolve,reject)=>{const xhr=new XMLHttpRequest();xhr.open('PUT',`/api/uploads/${uploadId}/chunks/${index}`);xhr.setRequestHeader('Content-Type','application/octet-stream');xhr.setRequestHeader('X-CSRF-Token',csrf);xhr.upload.onprogress=e=>onProgress(e.loaded);xhr.onload=()=>{if(xhr.status>=200&&xhr.status<300)resolve();else {let message='分片上传失败';try{message=JSON.parse(xhr.responseText).error;}catch{/* non-JSON proxy response */}reject(new Error(message));}};xhr.onerror=()=>reject(new Error('网络连接中断，可继续上传'));xhr.onabort=()=>reject(new Error('已暂停上传'));const abort=()=>xhr.abort();signal.addEventListener('abort',abort,{once:true});xhr.onloadend=()=>signal.removeEventListener('abort',abort);if(signal.aborted){signal.removeEventListener('abort',abort);return reject(new Error('已暂停上传'));}xhr.send(blob);});
 }

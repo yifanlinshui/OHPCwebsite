@@ -1,15 +1,377 @@
 import {useEffect,useRef,useState} from 'react';
-import type {FormEvent} from 'react';
+import type {DragEvent as ReactDragEvent,FormEvent,ReactNode} from 'react';
 import {Link,useNavigate,useParams} from 'react-router-dom';
-import {Plus,ArrowRight,UploadCloud,FileArchive,Pause,Play,Download,CheckCircle2,Settings2,Bell,Gift,Award,Monitor,ExternalLink,RefreshCw} from 'lucide-react';
-import {api,uploadImage,uploadChunk,bytes,date,labels,setCsrf} from './api';
+import {Plus,ArrowRight,UploadCloud,FileArchive,Pause,Play,Download,CheckCircle2,Settings2,Bell,Gift,Award,Monitor,ExternalLink,RefreshCw,ChevronDown,Sparkles} from 'lucide-react';
+import {api,uploadImage,uploadChunk,bytes,date,labels,setCsrf,mediaSrc,type StorePreview} from './api';
 import {useApp,useData,Loading,ErrorBox,Status,Modal,AppIcon} from './components';
 import type {AppItem,Dashboard,Version,Benefit,User} from './types';
 
 export function AuthPage({register=false}:{register?:boolean}){const {reloadUser,toast}=useApp();const navigate=useNavigate();const [error,setError]=useState('');const [busy,setBusy]=useState(false);const submit=async(e:FormEvent<HTMLFormElement>)=>{e.preventDefault();const f=new FormData(e.currentTarget);setBusy(true);try{const data=await api<{user:User;csrf:string}>(`/auth/${register?'register':'login'}`,'POST',{email:f.get('email'),password:f.get('password'),...(register?{name:f.get('name')}:{})});setCsrf(data.csrf);await reloadUser();toast(register?'欢迎加入 OHPC':'欢迎回来');navigate('/dashboard');}catch(e){setError((e as Error).message);}finally{setBusy(false);}};return <main className="auth-page page"><section className="auth-intro"><span className="eyebrow">BUILD SOMETHING GOOD</span><h1>你的作品，<br/>下一站是大家的桌面。</h1><p>在 OHPC，发布应用、获得反馈，<br/>和同样热爱鸿蒙的创作者一起成长。</p><div className="auth-illustration"><Monitor size={90} strokeWidth={1}/><span><FileArchive size={35}/></span></div></section><section className="panel auth-form"><span className="eyebrow">{register?'JOIN THE COMMUNITY':'WELCOME BACK'}</span><h2>{register?'注册创作者账号':'登录 OHPC'}</h2><p>{register?'从第一个作品开始，记录你的贡献。':'继续维护你的应用，看看新的反馈。'}</p><form className="form" onSubmit={submit}><ErrorBox error={error}/>{register&&<label>显示名称<input name="name" autoComplete="nickname" minLength={2} maxLength={40} required placeholder="大家怎么称呼你"/></label>}<label>邮箱<input name="email" type="email" autoComplete="email" maxLength={200} required placeholder="you@example.com"/></label><label>密码<input name="password" type="password" autoComplete={register?'new-password':'current-password'} minLength={register?10:1} maxLength={128} required placeholder={register?'至少 10 个字符':'输入密码'}/></label><button className="btn primary" disabled={busy}>{busy?'请稍候…':register?'创建账号':'登录'}<ArrowRight size={16}/></button></form><p className="auth-switch">{register?'已有账号？':'还没有账号？'}<Link to={register?'/login':'/register'}>{register?'去登录':'加入社区'}</Link></p>{register&&<small className="form-hint">本地版本不含邮箱验证和邮件找回，账号恢复由站点管理员处理。</small>}</section></main>;}
 
 export function Publish(){const {toast}=useApp();const navigate=useNavigate();return <main className="page"><div className="page-heading"><span className="eyebrow">FROM PROJECT TO PRODUCT</span><h1>发布你的作品<span className="heading-dot">.</span></h1><p>先保存应用资料，再添加版本、上传 HAP 和申请审核。PC 安装与适配说明会跟随版本保留。</p></div><div className="publish-layout"><section className="panel"><AppForm onSave={a=>{toast('应用草稿已保存');navigate(`/dashboard/apps/${a.id}`);}}/></section><aside className="publish-aside"><div className="panel"><h3>作品发布的 4 个步骤</h3>{['介绍应用与分发授权','填写版本与 PC 适配','上传独立 HAP 包','审核通过后公开下载'].map((t,i)=><p key={t}><span className="step-number">{i+1}</span>{t}</p>)}</div><div className="note">仅展示已上架应用时，可提供正式商店链接后直接申请资料审核。站内下载统计从实际 HAP 传输开始。</div><Link to="/guides/publish" className="text-link">阅读发布须知<ExternalLink size={14}/></Link></aside></div></main>;}
-export function AppForm({initial,onSave}:{initial?:AppItem;onSave:(a:AppItem)=>void}){const {boot}=useApp();const [error,setError]=useState('');const [busy,setBusy]=useState(false);const [devices,setDevices]=useState(initial?.devices||['pc']);const [icon,setIcon]=useState(initial?.icon_key||'');const [screens,setScreens]=useState(initial?.screenshots||[]);const submit=async(e:FormEvent<HTMLFormElement>)=>{e.preventDefault();setBusy(true);const f=new FormData(e.currentTarget);const input={name:f.get('name'),bundle_name:f.get('bundle_name'),summary:f.get('summary'),description:f.get('description'),category_id:f.get('category_id'),devices,app_type:f.get('app_type'),pricing:f.get('pricing'),license:f.get('license'),source_url:f.get('source_url'),store_url:f.get('store_url'),is_student:f.get('is_student')==='on',school:f.get('school'),icon_color:f.get('icon_color'),icon_key:icon,screenshots:screens,features:String(f.get('features')||'').split('\n').map(v=>v.trim()).filter(Boolean)};try{onSave(await api<AppItem>(initial?`/apps/${initial.id}`:'/apps',initial?'PATCH':'POST',input));}catch(e){setError((e as Error).message);}finally{setBusy(false);}};const image=async(file:File,kind:string)=>{setBusy(true);try{const r=await uploadImage(file);if(kind==='icon')setIcon(r.key);else setScreens(s=>[...s,r.key].slice(0,6));}catch(e){setError((e as Error).message);}finally{setBusy(false);}};return <form className="form app-form" onSubmit={submit}><h2>{initial?'编辑草稿资料':'让大家认识你的应用'}</h2><ErrorBox error={error}/><div className="form-row"><label>应用名称<input name="name" defaultValue={initial?.name} minLength={2} maxLength={60} required placeholder="给作品一个好名字"/></label><label>唯一包名<input name="bundle_name" defaultValue={initial?.bundle_name} required pattern="[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+" maxLength={180} placeholder="com.example.myapp" readOnly={!!initial?.versions.length}/></label></div><label>一句话介绍<input name="summary" defaultValue={initial?.summary} minLength={8} maxLength={160} required placeholder="它能帮助用户解决什么问题？"/></label><label>完整介绍<textarea name="description" defaultValue={initial?.description} required minLength={20} maxLength={12000} rows={5} placeholder="用途、核心功能、适用人群与使用限制"/></label><div className="form-row"><label>分类<select name="category_id" defaultValue={initial?.category_id||'office'}>{boot?.categories.map(c=><option value={c.id} key={c.id}>{c.name}</option>)}</select></label><label>应用类型<select name="app_type" defaultValue={initial?.app_type||'native'}>{['native','ported','compatibility','web'].map(k=><option key={k} value={k}>{labels[k]}</option>)}</select></label><label>价格模式<select name="pricing" defaultValue={initial?.pricing||'free'}>{['free','paid','trial','subscription'].map(k=><option value={k} key={k}>{labels[k]}</option>)}</select></label></div><fieldset><legend>支持的设备（实际兼容性按版本记录）</legend><div className="checks">{['pc','phone','tablet','watch','tv','openharmony'].map(d=><label key={d}><input type="checkbox" checked={devices.includes(d)} onChange={e=>setDevices(e.target.checked?[...devices,d]:devices.filter(v=>v!==d))}/>{labels[d]}</label>)}</div></fieldset><div className="form-row"><label>许可证 / 分发授权<input name="license" defaultValue={initial?.license} maxLength={100} placeholder="例如 MIT，或作者授权分发"/></label><label>默认图标颜色<input name="icon_color" type="color" defaultValue={initial?.icon_color||'#6453e8'}/></label></div><div className="form-row"><label>项目主页（HTTPS）<input name="source_url" type="url" defaultValue={initial?.source_url} placeholder="https://…"/></label><label>华为应用商店链接<input name="store_url" type="url" defaultValue={initial?.store_url} placeholder="https://appgallery.huawei.com/…"/></label></div><label>核心亮点（每行一项，最多 6 项）<textarea name="features" defaultValue={initial?.features.join('\n')} rows={3}/></label><div className="image-upload-row"><label className="upload-small"><UploadCloud size={20}/>上传图标<input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e=>{if(e.target.files?.[0])image(e.target.files[0],'icon');}}/></label>{icon&&<img className="image-thumb" src={`/media/${icon}`} alt="已上传图标"/>}<label className="upload-small"><Plus size={20}/>应用截图（最多 6 张）<input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy||screens.length>=6} onChange={e=>{if(e.target.files?.[0])image(e.target.files[0],'screen');}}/></label></div><div className="preview-images">{screens.map(key=><button type="button" key={key} title="点击移除截图" onClick={()=>setScreens(s=>s.filter(v=>v!==key))}><img src={`/media/${key}`} alt="已上传截图"/><span>移除</span></button>)}</div><div className="checks"><label><input name="is_student" type="checkbox" defaultChecked={initial?.is_student}/>这是学生作品（自述）</label></div><label>学校 / 团队<input name="school" defaultValue={initial?.school} maxLength={100}/></label><button className="btn primary" disabled={busy||devices.length===0}>{busy?'保存中…':'保存应用资料'}<ArrowRight size={16}/></button></form>;}
+const PACKAGE_PATTERN=/^[a-zA-Z][\w]*(?:\.[a-zA-Z][\w]*)+$/;
+const featureList=(value:string)=>value.split('\n').map(v=>v.trim()).filter(Boolean);
+const isImageFile=(file:File)=>/^image\/(png|jpeg|webp)$/i.test(file.type);
+const draftKey=(appId?:string)=>`ohpc:publish-draft:${appId||'new'}`;
+
+type AppFields={name:string;bundle_name:string;summary:string;description:string;category_id:string;app_type:string;pricing:string;license:string;source_url:string;store_url:string;icon_color:string;school:string;is_student:boolean;features:string;devices:string[]};
+
+const fieldsFrom=(initial?:AppItem):AppFields=>({
+  name:initial?.name||'',bundle_name:initial?.bundle_name||'',summary:initial?.summary||'',description:initial?.description||'',
+  category_id:initial?.category_id||'office',app_type:initial?.app_type||'native',pricing:initial?.pricing||'free',
+  license:initial?.license||'',source_url:initial?.source_url||'',store_url:initial?.store_url||'',
+  icon_color:initial?.icon_color||'#6453e8',school:initial?.school||'',is_student:!!initial?.is_student,
+  features:(initial?.features||[]).join('\n'),devices:initial?.devices?.length?initial.devices:['pc'],
+});
+
+// 与服务端 appSchema 保持一致的中文校验，避免提交后才看到 Zod 英文报错。
+const linkError=(value:string,store=false)=>{
+  const raw=value.trim();if(!raw)return '';
+  let url:URL;try{url=new URL(raw);}catch{return '请输入完整网址，例如 https://example.com';}
+  if(url.protocol!=='https:')return '只接受 HTTPS 地址';
+  if(url.username||url.password)return '网址不能包含账号或密码';
+  if(store&&url.hostname!=='appgallery.huawei.com')return '链接必须属于 appgallery.huawei.com';
+  return '';
+};
+
+const validateFields=(f:AppFields,screens:string[])=>{
+  const errors:Record<string,string>={};
+  const name=f.name.trim();if(name.length<2||name.length>60)errors.name='应用名称需 2–60 字';
+  const bundle=f.bundle_name.trim();
+  if(!bundle)errors.bundle_name='请填写唯一包名';
+  else if(bundle.length>180)errors.bundle_name='包名最多 180 个字符';
+  else if(!PACKAGE_PATTERN.test(bundle))errors.bundle_name='包名格式应类似 com.example.myapp';
+  const summary=f.summary.trim();if(!summary)errors.summary='请填写一句话介绍';else if(summary.length>160)errors.summary='一句话介绍最多 160 字';
+  const description=f.description.trim();if(description.length<20||description.length>12000)errors.description='完整介绍需 20–12000 字';
+  if(!f.devices.length)errors.devices='至少选择一种支持设备';
+  if(f.license.trim().length>100)errors.license='许可证最多 100 字';
+  if(f.school.trim().length>100)errors.school='学校 / 团队最多 100 字';
+  const features=featureList(f.features);
+  if(features.length>6)errors.features='核心亮点最多 6 项';
+  else if(features.some(v=>v.length>150))errors.features='每项亮点最多 150 字';
+  const source=linkError(f.source_url);if(source)errors.source_url=source;
+  const store=linkError(f.store_url,true);if(store)errors.store_url=store;
+  if(screens.length>6)errors.screenshots='截图最多 6 张';
+  return errors;
+};
+
+const FIELD_ORDER=['store_url','name','bundle_name','summary','description','features','icon_key','screenshots','category_id','app_type','pricing','devices','license','source_url','school'];
+
+function FormSection({title,desc,open,onToggle,children}:{title:string;desc:string;open:boolean;onToggle:()=>void;children:ReactNode}){
+  return <section className={`form-section${open?' open':''}`}>
+    <button type="button" className="form-section-head" aria-expanded={open} onClick={onToggle}>
+      <span><b>{title}</b><small>{desc}</small></span><ChevronDown size={16}/>
+    </button>
+    <div className="form-section-body" hidden={!open}>{children}</div>
+  </section>;
+}
+
+export function AppForm({initial,onSave}:{initial?:AppItem;onSave:(a:AppItem)=>void}){
+  const {boot}=useApp();
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [form,setForm]=useState<AppFields>(()=>fieldsFrom(initial));
+  const [icon,setIcon]=useState(initial?.icon_key||'');
+  const [screens,setScreens]=useState<string[]>(initial?.screenshots||[]);
+  const [errors,setErrors]=useState<Record<string,string>>({});
+  const [imageError,setImageError]=useState('');
+  const [dragOver,setDragOver]=useState('');
+  const [dragIndex,setDragIndex]=useState<number|null>(null);
+  const [openSections,setOpen] = useState({basic:true,media:true,dist:true});
+  const [parsing,setParsing]=useState(false);
+  const [parseError,setParseError]=useState('');
+  const [notice,setNotice]=useState('');
+  const [warnings,setWarnings]=useState<string[]>([]);
+  const [draft,setDraft]=useState<{savedAt:string;fields:AppFields;icon:string;screens:string[]}|null>(null);
+  const dirty=useRef(false);
+  const attempted=useRef((initial?.store_url||'').trim());
+  const bundleLocked=!!initial?.versions.length;
+
+  const patch=(update:Partial<AppFields>)=>{
+    dirty.current=true;
+    setForm(current=>({...current,...update}));
+    setErrors(current=>{
+      if(!Object.keys(current).length)return current;
+      const next={...current};let changed=false;
+      for(const key of Object.keys(update))if(next[key]){delete next[key];changed=true;}
+      return changed?next:current;
+    });
+  };
+  const setIconKey=(value:string)=>{dirty.current=true;setIcon(value);};
+
+  // 打开页面时检查本地是否留有未提交的草稿，交给用户决定恢复还是丢弃。
+  useEffect(()=>{
+    try{
+      const raw=localStorage.getItem(draftKey(initial?.id));if(!raw)return;
+      const saved=JSON.parse(raw) as {savedAt?:string;fields?:AppFields;icon?:string;screens?:string[]};
+      if(!saved?.fields)return;
+      const same=saved.fields.name===form.name&&saved.fields.summary===form.summary&&saved.fields.description===form.description&&(saved.icon||'')===icon&&JSON.stringify(saved.screens||[])===JSON.stringify(screens);
+      if(same)return;
+      setDraft({savedAt:saved.savedAt||'',fields:{...fieldsFrom(initial),...saved.fields},icon:saved.icon||'',screens:Array.isArray(saved.screens)?saved.screens:[]});
+    }catch{/* 本地草稿损坏时直接忽略 */}
+    // 仅在挂载时检查一次，避免覆盖用户正在编辑的内容。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[]);
+
+  useEffect(()=>{
+    if(!dirty.current)return;
+    const timer=window.setTimeout(()=>{
+      try{localStorage.setItem(draftKey(initial?.id),JSON.stringify({savedAt:new Date().toISOString(),fields:form,icon,screens}));}catch{/* 空间不足或隐私模式时静默失败 */}
+    },800);
+    return ()=>window.clearTimeout(timer);
+  },[form,icon,screens]);
+
+  const restoreDraft=()=>{
+    if(!draft)return;
+    setForm(draft.fields);setIcon(draft.icon);setScreens(draft.screens);setDraft(null);dirty.current=true;
+  };
+  const discardDraft=()=>{
+    try{localStorage.removeItem(draftKey(initial?.id));}catch{/* ignore */}
+    setDraft(null);
+  };
+
+  // 商店解析只补充空白字段，不改动用户已经填写的内容。
+  const parseStore=async(raw:string,force=false)=>{
+    const url=raw.trim();
+    if(!url)return;
+    if(!force&&attempted.current===url)return;
+    if(!/^https:\/\/appgallery\.huawei\.com\//i.test(url)){if(force)setParseError('请粘贴 appgallery.huawei.com 上的应用链接');return;}
+    attempted.current=url;
+    setParsing(true);setParseError('');setNotice('');setWarnings([]);
+    try{
+      const preview=await api<StorePreview>('/apps/store-preview','POST',{url});
+      const next={...form};
+      const filled:string[]=[];
+      if(!next.name.trim()&&preview.fields.name){next.name=preview.fields.name;filled.push('应用名称');}
+      if(!next.bundle_name.trim()&&preview.fields.bundle_name){next.bundle_name=preview.fields.bundle_name;filled.push('唯一包名');}
+      if(!next.summary.trim()&&preview.fields.summary){next.summary=preview.fields.summary;filled.push('一句话介绍');}
+      if(!next.description.trim()&&preview.fields.description){next.description=preview.fields.description;filled.push('完整介绍');}
+      if(preview.fields.store_url&&preview.fields.store_url!==next.store_url.trim()&&(!next.store_url.trim()||/\/app\/detail\?/i.test(next.store_url))){
+        const hadUrl=!!next.store_url.trim();
+        next.store_url=preview.fields.store_url;
+        filled.push(hadUrl?'规范化商店链接':'商店链接');
+      }
+      let addedShots=0;
+      if(preview.screenshots.length&&screens.length<6){
+        const take=preview.screenshots.slice(0,6-screens.length);
+        setScreens([...screens,...take]);addedShots=take.length;
+        if(addedShots)filled.push(`${addedShots} 张截图`);
+      }
+      if(!icon&&preview.icon_url){setIconKey(preview.icon_url);filled.push('图标');}
+      if(filled.length)dirty.current=true;
+      setForm(next);
+      attempted.current=preview.fields.store_url||url;
+      setWarnings(preview.warnings);
+      setNotice(filled.length
+        ?`已填入：${filled.join('、')}。分类、支持设备、价格模式、应用类型需要你手动确认。`
+        :'表单里已有内容，本次没有覆盖任何字段。分类、支持设备、价格模式、应用类型需要你手动确认。');
+    }catch(e){
+      setParseError((e as Error).message);
+    }finally{
+      setParsing(false);
+    }
+  };
+
+  // 粘贴或修改链接后自动解析；离开输入框时立即补一次。
+  useEffect(()=>{
+    const url=form.store_url.trim();
+    if(!/^https:\/\/appgallery\.huawei\.com\//i.test(url)||attempted.current===url)return;
+    const timer=window.setTimeout(()=>{void parseStore(url);},600);
+    return ()=>window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[form.store_url]);
+
+  const uploadFiles=async(files:File[],kind:'icon'|'screens')=>{
+    const images=files.filter(isImageFile);
+    if(!images.length){setImageError('只支持 PNG、JPEG 或 WebP 图片');return;}
+    setImageError('');
+    if(kind==='icon'){dirty.current=true;await uploadImages(images.slice(0,1),'icon');return;}
+    const room=6-screens.length;
+    if(room<=0){setImageError('截图最多 6 张，请先移除一些再添加');return;}
+    if(images.length>room)setImageError(`最多 6 张截图，多出的 ${images.length-room} 张已忽略`);
+    dirty.current=true;
+    await uploadImages(images.slice(0,room),'screens');
+  };
+
+  const uploadImages=async(files:File[],kind:'icon'|'screens')=>{
+    setBusy(true);
+    try{
+      for(const file of files){
+        const result=await uploadImage(file);
+        if(kind==='icon')setIcon(result.key);
+        else setScreens(current=>current.includes(result.key)||current.length>=6?current:[...current,result.key]);
+      }
+    }catch(e){
+      setImageError((e as Error).message);
+    }finally{
+      setBusy(false);
+    }
+  };
+
+  const dropHandlers=(kind:'icon'|'screens')=>({
+    onDragOver:(e:ReactDragEvent<HTMLElement>)=>{if(!e.dataTransfer.types.includes('Files'))return;e.preventDefault();setDragOver(kind);},
+    onDragLeave:()=>setDragOver(''),
+    onDrop:(e:ReactDragEvent<HTMLElement>)=>{if(!e.dataTransfer.files.length)return;e.preventDefault();setDragOver('');void uploadFiles([...e.dataTransfer.files],kind);},
+  });
+
+  const moveShot=(from:number,to:number)=>{
+    if(from===to||to<0||to>=screens.length)return;
+    dirty.current=true;
+    setScreens(current=>{
+      const next=[...current];const [moved]=next.splice(from,1);next.splice(to,0,moved);return next;
+    });
+  };
+
+  const focusField=(key:string)=>{
+    const target=document.getElementById(`field-${key}`);
+    target?.scrollIntoView({block:'center',behavior:'smooth'});
+    (target as HTMLElement|null)?.focus({preventScroll:true});
+  };
+
+  const submit=async(e:FormEvent<HTMLFormElement>)=>{
+    e.preventDefault();
+    setError('');
+    const found=validateFields(form,screens);
+    setErrors(found);
+    const first=FIELD_ORDER.find(key=>found[key]);
+    if(first){
+      setOpen(current=>({...current,basic:true,media:true,dist:true}));
+      window.requestAnimationFrame(()=>focusField(first));
+      return;
+    }
+    setBusy(true);
+    try{
+      const input={...form,features:featureList(form.features),icon_key:icon,screenshots:screens};
+      const saved=await api<AppItem>(initial?`/apps/${initial.id}`:'/apps',initial?'PATCH':'POST',input);
+      try{localStorage.removeItem(draftKey(initial?.id));}catch{/* ignore */}
+      onSave(saved);
+    }catch(e){
+      setError((e as Error).message);
+    }finally{
+      setBusy(false);
+    }
+  };
+
+  const summaryLeft=160-form.summary.length;
+  const descriptionLeft=12000-form.description.length;
+  const featureCount=featureList(form.features).length;
+  const featureTooLong=featureList(form.features).some(v=>v.length>150);
+
+  return <form className="form app-form" noValidate onSubmit={submit}>
+    <h2>{initial?'编辑应用资料':'让大家认识你的应用'}</h2>
+    <ErrorBox error={error}/>
+    {draft&&<div className="draft-banner" role="status"><b>发现未提交的草稿</b><span>保存于 {draft.savedAt?new Date(draft.savedAt).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'上次访问'}，恢复会覆盖当前表单内容。</span><div className="inline-actions"><button type="button" className="btn small" onClick={restoreDraft}>恢复草稿</button><button type="button" className="btn small ghost" onClick={discardDraft}>丢弃</button></div></div>}
+
+    <div className="import-card">
+      <div className="import-head"><Sparkles size={16}/><b>从华为应用商店导入</b><small>粘贴应用链接，自动填写名称、包名、介绍、图标和截图</small></div>
+      <label>华为应用商店链接
+        <input id="field-store_url" type="url" name="store_url" value={form.store_url} placeholder="https://appgallery.huawei.com/app/detail?id=com.example.app"
+          onChange={e=>{patch({store_url:e.target.value});setParseError('');}}
+          onBlur={e=>{const value=e.target.value.trim();if(/^https:\/\/appgallery\.huawei\.com\//i.test(value))void parseStore(value);}}
+          aria-invalid={!!errors.store_url} aria-describedby={errors.store_url?'error-store_url':undefined}/>
+        {errors.store_url?<small className="field-error" id="error-store_url">{errors.store_url}</small>:<small className="field-hint">支持 /app/detail?id=包名 与 /app/C… 两种链接，粘贴后会自动解析</small>}
+      </label>
+      <div className="import-actions">
+        <button type="button" className="btn small" disabled={parsing||busy||!form.store_url.trim()} onClick={()=>{if(form.store_url.trim())void parseStore(form.store_url,true);}}>{parsing?'正在读取商店资料…':'重新解析'}</button>
+        <small>只补充空白字段，不覆盖你已填写的内容；分类、设备、价格与应用类型仍需手动确认。</small>
+      </div>
+      <ErrorBox error={parseError}/>
+      {notice&&<div className="note" role="status"><b>{notice}</b>{warnings.length>0&&<ul>{warnings.map(w=> <li key={w}>{w}</li>)}</ul>}</div>}
+    </div>
+
+    <FormSection title="基本信息" desc="名称、包名与对外文案" open={openSections.basic} onToggle={()=>setOpen(current=>({...current,basic:!current.basic}))}>
+      <div className="form-row">
+        <label>应用名称
+          <input id="field-name" name="name" value={form.name} maxLength={60} placeholder="给作品一个名字" onChange={e=>patch({name:e.target.value})} aria-invalid={!!errors.name} aria-describedby={errors.name?'error-name':undefined}/>
+          {errors.name?<small className="field-error" id="error-name">{errors.name}</small>:<small className="field-hint">2–60 字，会和商店展示名一起出现在列表里</small>}
+        </label>
+        <label>
+          <div className="field-label"><span>唯一包名</span><span className="field-count">{form.bundle_name.length}/180</span></div>
+          <input id="field-bundle_name" name="bundle_name" value={form.bundle_name} maxLength={180} placeholder="com.example.myapp" readOnly={bundleLocked} onChange={e=>patch({bundle_name:e.target.value})} aria-invalid={!!errors.bundle_name} aria-describedby={errors.bundle_name?'error-bundle_name':undefined}/>
+          {errors.bundle_name?<small className="field-error" id="error-bundle_name">{errors.bundle_name}</small>:<small className="field-hint">{bundleLocked?'已创建版本，包名不可修改':'与 HAP 包内 module.json5 的 bundleName 保持一致'}</small>}
+        </label>
+      </div>
+      <label>
+        <div className="field-label"><span>一句话介绍</span><span className={`field-count${summaryLeft<0?' over':''}`}>{form.summary.length}/160</span></div>
+        <input id="field-summary" name="summary" value={form.summary} maxLength={160} placeholder="它能帮助用户解决什么问题？" onChange={e=>patch({summary:e.target.value})} aria-invalid={!!errors.summary} aria-describedby={errors.summary?'error-summary':undefined}/>
+        {errors.summary?<small className="field-error" id="error-summary">{errors.summary}</small>:<small className="field-hint">最多 160 字，显示在应用卡片上</small>}
+      </label>
+      <label>
+        <div className="field-label"><span>完整介绍</span><span className={`field-count${descriptionLeft<0?' over':''}`}>{form.description.length}/12000</span></div>
+        <textarea id="field-description" name="description" rows={6} value={form.description} maxLength={12000} placeholder="用途、核心功能、适用人群与使用限制" onChange={e=>patch({description:e.target.value})} aria-invalid={!!errors.description} aria-describedby={errors.description?'error-description':undefined}/>
+        {errors.description?<small className="field-error" id="error-description">{errors.description}</small>:<small className="field-hint">20–12000 字，详情页正文；建议分段描述功能与限制</small>}
+      </label>
+      <label>
+        <div className="field-label"><span>核心亮点</span><span className={`field-count${featureCount>6||featureTooLong?' over':''}`}>{featureCount}/6</span></div>
+        <textarea id="field-features" name="features" rows={4} value={form.features} maxLength={950} placeholder={'每行一项，例如：\n支持多窗口并排编辑\n一键导入既有工程'} onChange={e=>patch({features:e.target.value})} aria-invalid={!!errors.features} aria-describedby={errors.features?'error-features':undefined}/>
+        {errors.features?<small className="field-error" id="error-features">{errors.features}</small>:<small className="field-hint">每行一项，最多 6 项、每项 150 字以内</small>}
+      </label>
+    </FormSection>
+
+    <FormSection title="图片素材" desc="图标与截图，支持拖拽或多选" open={openSections.media} onToggle={()=>setOpen(current=>({...current,media:!current.media}))}>
+      <div className="image-upload-row">
+        <div id="field-icon_key" tabIndex={-1} className={`image-drop icon-drop${dragOver==='icon'?' dragging':''}${icon?' has-image':''}`} {...dropHandlers('icon')}>
+          {icon?<>
+            <img src={mediaSrc(icon)} alt="应用图标预览"/>
+            <button type="button" className="icon-remove" aria-label="移除图标" onClick={()=>setIconKey('')}>×</button>
+          </>:<label className="upload-small"><UploadCloud size={18}/>拖入或选择图标<input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void uploadFiles([file],'icon');}}/></label>}
+        </div>
+        <small className="field-hint">建议 512×512 的 PNG/WebP；未上传时列表会显示图标颜色。</small>
+      </div>
+      <div className="field-label"><span>应用截图</span><span className={`field-count${screens.length>6?' over':''}`}>{screens.length}/6</span></div>
+      <div className="shot-grid" id="field-screenshots" tabIndex={-1} {...dropHandlers('screens')}>
+        {screens.map((key,index)=><div key={key} draggable className={`shot-item${dragIndex===index?' dragging':''}`}
+          onDragStart={()=>setDragIndex(index)}
+          onDragEnd={()=>setDragIndex(null)}
+          onDragOver={e=>{if(dragIndex!==null)e.preventDefault();}}
+          onDrop={e=>{if(dragIndex===null)return;e.preventDefault();e.stopPropagation();moveShot(dragIndex,index);setDragIndex(null);}}>
+          <img src={mediaSrc(key)} alt={`截图 ${index+1}`}/>
+          <span className="shot-index">{index+1}</span>
+          <button type="button" className="shot-remove" aria-label={`移除第 ${index+1} 张截图`} onClick={()=>{dirty.current=true;setScreens(current=>current.filter(v=>v!==key));}}>×</button>
+        </div>)}
+        {screens.length<6&&<div className={`image-drop shot-drop${dragOver==='screens'?' dragging':''}`}>
+          <label className="upload-small"><Plus size={16}/>拖入或多选<input type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={busy} onChange={e=>{const files=[...(e.target.files||[])];e.target.value='';if(files.length)void uploadFiles(files,'screens');}}/></label>
+        </div>}
+      </div>
+      {errors.screenshots&&<small className="field-error" id="error-screenshots">{errors.screenshots}</small>}
+      {imageError?<ErrorBox error={imageError}/>:<small className="field-hint">拖动缩略图可调整详情页顺序，× 移除单张；商店链接解析会补充空位。</small>}
+    </FormSection>
+
+    <FormSection title="分发与授权" desc="分类、设备与授权信息" open={openSections.dist} onToggle={()=>setOpen(current=>({...current,dist:!current.dist}))}>
+      <div className="form-row">
+        <label>分类<select id="field-category_id" name="category_id" value={form.category_id} onChange={e=>patch({category_id:e.target.value})}>{boot?.categories.map(c=> <option value={c.id} key={c.id}>{c.name}</option>)}</select></label>
+        <label>应用类型<select id="field-app_type" name="app_type" value={form.app_type} onChange={e=>patch({app_type:e.target.value})}>{['native','ported','compatibility','web'].map(k=> <option key={k} value={k}>{labels[k]}</option>)}</select></label>
+        <label>价格模式<select id="field-pricing" name="pricing" value={form.pricing} onChange={e=>patch({pricing:e.target.value})}>{['free','paid','trial','subscription'].map(k=> <option key={k} value={k}>{labels[k]}</option>)}</select></label>
+      </div>
+      <fieldset id="field-devices" tabIndex={-1} aria-invalid={!!errors.devices}>
+        <legend>支持的设备（实际兼容性按版本记录）</legend>
+        <div className="checks">{['pc','phone','tablet','watch','tv','openharmony'].map(d=> <label key={d}><input type="checkbox" checked={form.devices.includes(d)} onChange={e=>patch({devices:e.target.checked?[...form.devices,d]:form.devices.filter(v=>v!==d)})}/>{labels[d]}</label>)}</div>
+        {errors.devices&&<small className="field-error" id="error-devices">{errors.devices}</small>}
+      </fieldset>
+      <div className="form-row">
+        <label>许可证 / 分发授权
+          <input id="field-license" name="license" value={form.license} maxLength={100} placeholder="例如 MIT，或作者授权分发" onChange={e=>patch({license:e.target.value})} aria-invalid={!!errors.license}/>
+          {errors.license&&<small className="field-error" id="error-license">{errors.license}</small>}
+        </label>
+        <label>默认图标颜色<input id="field-icon_color" name="icon_color" type="color" value={form.icon_color} onChange={e=>patch({icon_color:e.target.value})}/></label>
+      </div>
+      <label>项目主页（HTTPS）
+        <input id="field-source_url" name="source_url" type="url" value={form.source_url} placeholder="https://…" onChange={e=>patch({source_url:e.target.value})} aria-invalid={!!errors.source_url} aria-describedby={errors.source_url?'error-source_url':undefined}/>
+        {errors.source_url?<small className="field-error" id="error-source_url">{errors.source_url}</small>:<small className="field-hint">代码仓库或产品官网，可留空</small>}
+      </label>
+      <div className="checks"><label><input name="is_student" type="checkbox" checked={form.is_student} onChange={e=>patch({is_student:e.target.checked})}/>这是学生作品（自述）</label></div>
+      <label>学校 / 团队
+        <input id="field-school" name="school" value={form.school} maxLength={100} placeholder="可选" onChange={e=>patch({school:e.target.value})} aria-invalid={!!errors.school}/>
+        {errors.school&&<small className="field-error" id="error-school">{errors.school}</small>}
+      </label>
+    </FormSection>
+
+    <div className="form-actions">
+      <button className="btn primary" disabled={busy||parsing}>{busy?'保存中…':'保存应用资料'}<ArrowRight size={16}/></button>
+      <small>内容会自动暂存在本机，刷新页面后可恢复；保存成功后进入应用管理页添加版本与上传 HAP。</small>
+    </div>
+  </form>;
+}
 
 export function DashboardPage(){const {user,toast}=useApp();const [rev,setRev]=useState(0);const {data,error,loading}=useData<Dashboard>(`/dashboard?r=${rev}`);const [profile,setProfile]=useState(false);return <main className="page"><div className="workspace-heading"><div><span className="eyebrow">CREATOR WORKSPACE</span><h1>你好，{user?.name}<span className="heading-dot">.</span></h1><p>作品在成长，你的贡献也在积累。</p></div><div className="inline-actions"><button className="btn" onClick={()=>setProfile(true)}><Settings2 size={16}/>个人资料</button><Link className="btn primary" to="/publish"><Plus size={16}/>发布应用</Link></div></div>{loading?<Loading/>:error?<ErrorBox error={error}/>:data&&<><div className="dashboard-stats"><div><span>我的作品</span><b>{data.apps.length}</b><small>{data.apps.filter(a=>a.status==='published').length} 款已发布</small></div><div><span>有效下载</span><b>{data.apps.reduce((n,a)=>n+a.stats.downloads,0)}</b><small>站内传输去重记录</small></div><div><span>可用积分</span><b>{data.rewards.available}</b><Link to="/contributions">查看贡献记录 →</Link></div><div><span>已使用额度</span><b>{bytes(data.quota.used)}</b><small>共 {bytes(data.quota.limit)} · 预留 {bytes(data.quota.reserved)}</small></div></div><div className="dashboard-layout"><section><div className="section-title"><h2>我的应用</h2><a href="/api/dashboard/export" className="text-link"><Download size={15}/>导出统计</a></div>{data.apps.length?<div className="workspace-app-list">{data.apps.map(a=><Link className="workspace-app panel" key={a.id} to={`/dashboard/apps/${a.id}`}><AppIcon app={a}/><div><h3>{a.name}</h3><p>{a.summary}</p><small>{a.stats.downloads} 次有效下载 · {a.stats.favorites} 次收藏</small></div><Status value={a.status}/><ArrowRight size={17}/></Link>)}</div>:<div className="panel empty"><UploadCloud size={32}/><h3>从一份作品开始</h3><p>发布应用后，在这里管理版本、反馈和商店数据。</p><Link className="btn primary" to="/publish">发布我的应用<Plus size={16}/></Link></div>}</section><aside className="panel notifications"><div className="section-title"><h3><Bell size={17}/>最近消息</h3><button className="text-link" onClick={async()=>{await api('/notifications/read','POST',{});setRev(n=>n+1);}}>全部已读</button></div>{data.notifications.length?data.notifications.map(n=><Link to={n.link||'/dashboard'} key={n.id} className={n.is_read?'read':''}><b>{n.title}</b><p>{n.body}</p>{!n.is_read&&<span className="live-dot"/>}</Link>):<p className="muted">发布审核、更新与反馈消息会出现在这里。</p>}{['admin','reviewer','editor'].includes(user?.role||'')&&<Link className="btn" to="/admin">进入管理后台<ArrowRight size={16}/></Link>}</aside></div></>}{profile&&<Modal title="个人资料" onClose={()=>setProfile(false)}><ProfileForm onDone={()=>{setProfile(false);toast('资料已更新');}}/></Modal>}</main>;}
 function ProfileForm({onDone}:{onDone:()=>void}){const {user,reloadUser}=useApp();const [error,setError]=useState('');return <form className="form" onSubmit={async e=>{e.preventDefault();const f=new FormData(e.currentTarget);try{await api('/profile','PATCH',{name:f.get('name'),bio:f.get('bio'),school:f.get('school'),is_student:f.get('is_student')==='on'});await reloadUser();onDone();}catch(e){setError((e as Error).message);}}}><ErrorBox error={error}/><label>显示名<input name="name" defaultValue={user?.name} required minLength={2} maxLength={40}/></label><label>简介<textarea name="bio" defaultValue={user?.bio} maxLength={500}/></label><label>学校<input name="school" defaultValue={user?.school} maxLength={100}/></label><label className="check-label"><input type="checkbox" name="is_student" defaultChecked={user?.is_student}/>学生身份自述</label><button className="btn primary">保存资料</button></form>;}
