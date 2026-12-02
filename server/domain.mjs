@@ -40,9 +40,10 @@ export function balance(db,userId) {
 }
 export function quota(db,config,userId) {
   const extra=db.prepare("SELECT COUNT(*) AS n FROM claims c JOIN benefits b ON b.id=c.benefit_id WHERE c.user_id=? AND c.status='fulfilled' AND b.kind='quota' AND c.expires_at>?").get(userId,config.timestamp()).n*2*1024**3;
-  const used=db.prepare("SELECT COALESCE(SUM(size),0) AS n FROM assets WHERE owner_id=? AND status!='deleted'").get(userId).n;
+  const assetsUsed=db.prepare("SELECT COALESCE(SUM(size),0) AS n FROM assets WHERE owner_id=? AND status!='deleted'").get(userId).n;
+  const mediaUsed=db.prepare('SELECT COALESCE(SUM(size),0) AS n FROM media WHERE owner_id=?').get(userId).n;
   const reserved=db.prepare("SELECT COALESCE(SUM(size),0) AS n FROM uploads WHERE user_id=? AND status IN ('receiving','checking')").get(userId).n;
-  return {limit:config.userQuota+extra,used,reserved,max_upload:config.maxUpload,chunk_bytes:config.chunkBytes};
+  return {limit:config.userQuota+extra,used:assetsUsed+mediaUsed,reserved,max_upload:config.maxUpload,chunk_bytes:config.chunkBytes};
 }
 export function claimBenefit(db,config,userId,benefitId,key) {
   return transaction(db,()=>{
@@ -72,7 +73,9 @@ export function rankings(db,config,{kind='downloads',scope='pc',period='7d',devi
     return {app_id:a.id,name:a.name,slug:a.slug,summary:a.summary,icon_color:a.icon_color,icon_key:a.icon_key,category_id:a.category_id,score,inputs:s,store:latest||null,group:kind==='store'&&latest?`${latest.source} / ${latest.region} / ${latest.device} / ${latest.period}`:versions?'hap':'showcase'};
   }).filter(e=>e.score!==null).sort((a,b)=>b.score-a.score||a.app_id.localeCompare(b.app_id));
   const previous=old?json(old.entries):[];
-  for(const entry of entries){const currentGroup=entries.filter(e=>e.group===entry.group);const previousGroup=previous.filter(e=>e.group===entry.group);const oldPosition=previousGroup.findIndex(e=>e.app_id===entry.app_id);entry.previous_rank=oldPosition<0?null:oldPosition+1;entry.change=oldPosition<0?null:(oldPosition+1)-(currentGroup.indexOf(entry)+1);}
+  const prevRanks=new Map();for(const item of previous){let groupMap=prevRanks.get(item.group);if(!groupMap){groupMap=new Map();prevRanks.set(item.group,groupMap);}groupMap.set(item.app_id,groupMap.size+1);}
+  const currCounts=new Map();
+  for(const entry of entries){const pos=(currCounts.get(entry.group)||0)+1;currCounts.set(entry.group,pos);const oldPosition=prevRanks.get(entry.group)?.get(entry.app_id)??null;entry.previous_rank=oldPosition;entry.change=oldPosition===null?null:oldPosition-pos;}
   const snapshot={id:id(),kind,scope:`${scope}:${device}`,period,algorithm:kind==='heat'?'v1:5×有效下载+浏览+3×收藏+2×关注；HAP与展示应用分别排位':'v1:同分按应用ID排序；来源缺失或超过7天不进入商店榜',entries,created_at:config.timestamp(),data_cutoff:config.timestamp()};
   db.prepare('INSERT INTO rank_snapshots VALUES(?,?,?,?,?,?,?,?)').run(snapshot.id,snapshot.kind,snapshot.scope,snapshot.period,snapshot.algorithm,JSON.stringify(entries),snapshot.created_at,snapshot.data_cutoff);
   return snapshot;

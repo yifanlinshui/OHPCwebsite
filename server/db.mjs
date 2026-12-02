@@ -34,7 +34,7 @@ export function openDatabase(config) {
   CREATE TABLE IF NOT EXISTS store_metrics(id TEXT PRIMARY KEY,app_id TEXT NOT NULL REFERENCES apps(id),metric TEXT NOT NULL,raw_value TEXT NOT NULL,value REAL,value_type TEXT NOT NULL,source TEXT NOT NULL,region TEXT NOT NULL,device TEXT NOT NULL,period TEXT NOT NULL,observed_at TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',evidence TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(app_id,metric,source,region,device,period,observed_at));
   CREATE TABLE IF NOT EXISTS rank_snapshots(id TEXT PRIMARY KEY,kind TEXT NOT NULL,scope TEXT NOT NULL,period TEXT NOT NULL,algorithm TEXT NOT NULL,entries TEXT NOT NULL,created_at TEXT NOT NULL,data_cutoff TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS media(key TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES users(id),created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS media(key TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES users(id),created_at TEXT NOT NULL,size INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS app_changes(id TEXT PRIMARY KEY,app_id TEXT NOT NULL REFERENCES apps(id),user_id TEXT NOT NULL REFERENCES users(id),payload TEXT NOT NULL,status TEXT NOT NULL,note TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,reviewed_at TEXT);
   CREATE TABLE IF NOT EXISTS resources(id TEXT PRIMARY KEY,slug TEXT UNIQUE NOT NULL,title TEXT NOT NULL,kind TEXT NOT NULL,audience TEXT NOT NULL,provider TEXT NOT NULL,summary TEXT NOT NULL,url TEXT NOT NULL,tags TEXT NOT NULL,checked_at TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS wishes(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),category_id TEXT NOT NULL REFERENCES categories(id),title TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',reply TEXT NOT NULL DEFAULT '',app_id TEXT REFERENCES apps(id),created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
@@ -47,6 +47,7 @@ export function openDatabase(config) {
   CREATE INDEX IF NOT EXISTS apps_status ON apps(status,category_id);
   `);
   if(!db.prepare('PRAGMA table_info(versions)').all().some(c=>c.name==='install_method'))db.exec("ALTER TABLE versions ADD COLUMN install_method TEXT NOT NULL DEFAULT 'developer'");
+  if(!db.prepare('PRAGMA table_info(media)').all().some(c=>c.name==='size'))db.exec('ALTER TABLE media ADD COLUMN size INTEGER NOT NULL DEFAULT 0');
   const categories = [
     ['office','办公效率','Files','让每一件小事，都更有效率。'], ['study','学习教育','GraduationCap','为学习找到合适的工具。'],
     ['dev','开发工具','Code2','为鸿蒙开发者准备的工作台。'], ['design','图像创作','Palette','把灵感变成看得见的作品。'],

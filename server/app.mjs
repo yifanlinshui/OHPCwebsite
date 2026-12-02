@@ -46,10 +46,21 @@ export function createApp(db,config) {
     const input=appSchema.parse(req.body);ensure(db.prepare('SELECT 1 FROM categories WHERE id=?').get(input.category_id),422,'分类不存在');
     for(const key of [input.icon_key,...input.screenshots].filter(v=>v&&!STORE_IMAGE.test(v)))ensure(db.prepare('SELECT 1 FROM media WHERE key=? AND owner_id=?').get(key,req.user.id),422,'请使用自己上传的图片');return input;
   };
-  const context={db,config,auth,privileged,visibleApp,ownApp,ownedVersion};
-  const rate=new Map();
+  const rateLimit=(max,windowMs,message='请求过于频繁，请稍后再试',keyFn=req=>req.ip)=>{
+    const hits=new Map();
+    return (req,res,next)=>{
+      const key=keyFn(req);const now=config.now().getTime();const old=hits.get(key)||{time:now,count:0};
+      if(now-old.time>windowMs){old.time=now;old.count=0;}
+      old.count++;hits.set(key,old);
+      if(hits.size>10000)for(const [k,v]of hits)if(now-v.time>windowMs)hits.delete(k);
+      if(old.count>max)return next(new HttpError(429,message));
+      next();
+    };
+  };
+  const context={db,config,auth,privileged,visibleApp,ownApp,ownedVersion,rateLimit};
   const previewRate=new Map();
-  const authRate=(req,res,next)=>{const key=req.ip;const now=config.now().getTime();const old=rate.get(key)||{time:now,count:0};if(now-old.time>900000){old.time=now;old.count=0;}old.count++;rate.set(key,old);if(rate.size>10000)for(const [k,v]of rate)if(now-v.time>900000)rate.delete(k);if(old.count>25)return next(new HttpError(429,'尝试次数过多，请稍后重试'));next();};
+  const authRate=rateLimit(25,900000,'尝试次数过多，请稍后重试');
+  const readRate=rateLimit(180,60000,'请求过于频繁，请稍后再试');
   const signIn=(user,res)=>{const token=crypto.randomBytes(32).toString('hex');const csrf=crypto.randomBytes(24).toString('hex');db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(hash(token),user.id,csrf,new Date(config.now().getTime()+7*86400000).toISOString());cookie(res,'ohpc_session',token,config);res.json({user:publicUser(user),csrf});};
   app.get('/api/health',(req,res)=>res.json({ok:true,version:'0.1.0'}));
   app.get('/api/auth/me',(req,res)=>res.json({user:publicUser(req.user),csrf:req.session?.csrf||null}));
@@ -67,11 +78,39 @@ export function createApp(db,config) {
   app.post('/api/auth/logout',auth,(req,res)=>{db.prepare('DELETE FROM sessions WHERE token_hash=?').run(req.session.token_hash);cookie(res,'ohpc_session','',config,0);res.json({ok:true});});
   app.patch('/api/profile',auth,(req,res)=>{const p=z.object({name:z.string().trim().min(2).max(40),bio:z.string().max(500),school:z.string().max(100),is_student:z.boolean()}).parse(req.body);db.prepare('UPDATE users SET name=?,bio=?,school=?,is_student=? WHERE id=?').run(p.name,p.bio,p.school,p.is_student?1:0,req.user.id);res.json(publicUser(db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id)));});
   app.get('/api/bootstrap',(req,res)=>res.json({categories:db.prepare('SELECT * FROM categories ORDER BY position').all(),collections:db.prepare('SELECT * FROM collections ORDER BY updated_at DESC').all().map(c=>({...c,app_ids:json(c.app_ids)})),guides:db.prepare("SELECT id,slug,title,summary,read_minutes,type FROM content WHERE status='published' ORDER BY created_at DESC").all(),stats:{apps:db.prepare("SELECT COUNT(*) AS n FROM apps WHERE status='published'").get().n,pc_apps:db.prepare("SELECT devices FROM apps WHERE status='published'").all().filter(a=>json(a.devices).includes('pc')).length,downloads:db.prepare("SELECT COUNT(*) AS n FROM events WHERE kind='download'").get().n,developers:db.prepare("SELECT COUNT(DISTINCT owner_id) AS n FROM apps WHERE status='published'").get().n},limits:{max_upload:config.maxUpload,chunk_bytes:config.chunkBytes},mode:config.production?'production':'local'}));
-  app.get('/api/apps',(req,res)=>{
+  app.get('/api/apps',readRate,(req,res)=>{
     const q=z.object({q:z.string().max(120).default(''),category:z.string().max(40).default(''),device:z.enum(['pc','phone','tablet','watch','tv','openharmony','all']).default('all'),student:z.enum(['1','0']).optional(),featured:z.enum(['1']).optional(),pricing:z.enum(['free','paid','trial','subscription']).optional(),api_level:z.coerce.number().int().min(1).max(100).optional(),architecture:z.enum(['arm64-v8a','armeabi-v7a','x86_64','x86']).optional(),install:z.enum(['developer','store','other']).optional(),verified:z.enum(['1']).optional(),has_package:z.enum(['1']).optional(),sort:z.enum(['updated','downloads','favorites','new']).default('updated'),page:z.coerce.number().int().min(1).max(10000).default(1)}).parse(req.query);
-    let rows=db.prepare("SELECT a.*,u.name AS owner_name FROM apps a LEFT JOIN users u ON u.id=a.owner_id WHERE a.status='published' ORDER BY a.updated_at DESC").all().filter(a=>(!q.featured||a.featured)&&(!q.q||`${a.name} ${a.summary} ${a.bundle_name} ${a.owner_name||''}`.toLowerCase().includes(q.q.toLowerCase()))&&(!q.category||a.category_id===q.category)&&(q.device==='all'||json(a.devices).includes(q.device))&&(!q.student||!!a.is_student===(q.student==='1'))).map(a=>serializeApp(db,a,req.user));
-    rows=rows.filter(a=>{if(q.pricing&&a.pricing!==q.pricing)return false;const assets=db.prepare("SELECT s.id,s.metadata,v.install_method FROM assets s JOIN versions v ON v.id=s.version_id WHERE v.app_id=? AND v.status='published' AND s.status='published'").all(a.id);if(q.has_package&&!assets.length)return false;if(q.api_level||q.architecture||q.install){if(!assets.some(s=>{const m=json(s.metadata,{});return (!q.api_level||(Number.isInteger(m.min_api)&&m.min_api<=q.api_level))&&(!q.architecture||m.architectures?.includes(q.architecture))&&(!q.install||s.install_method===q.install);}))return false;}if(q.verified&&!db.prepare(`SELECT t.checks FROM tests t JOIN assets s ON s.id=t.asset_id JOIN versions v ON v.id=s.version_id WHERE t.app_id=? AND t.status='approved' AND s.status='published' AND v.status='published' ${q.device!=='all'?'AND v.device=?':''}`).all(...(q.device==='all'?[a.id]:[a.id,q.device])).some(t=>Object.values(json(t.checks,{})).every(Boolean)))return false;if(q.device==='pc')a.stats.downloads=stats(db,a.id,'pc').downloads;return true;});
-    rows.sort((a,b)=>q.sort==='downloads'?b.stats.downloads-a.stats.downloads:q.sort==='favorites'?b.stats.favorites-a.stats.favorites:q.sort==='new'?b.published_at.localeCompare(a.published_at):b.updated_at.localeCompare(a.updated_at));res.json({total:rows.length,page:q.page,items:rows.slice((q.page-1)*18,q.page*18)});
+    const where=["a.status='published'"];const params=[];
+    if(q.featured){where.push('a.featured=1');}
+    if(q.category){where.push('a.category_id=?');params.push(q.category);}
+    if(q.pricing){where.push('a.pricing=?');params.push(q.pricing);}
+    if(q.student!==undefined){where.push('a.is_student=?');params.push(q.student==='1'?1:0);}
+    if(q.device!=='all'){where.push('EXISTS(SELECT 1 FROM json_each(a.devices) WHERE value=?)');params.push(q.device);}
+    if(q.q){where.push("instr(lower(a.name||' '||a.summary||' '||a.bundle_name||' '||COALESCE(u.name,'')),lower(?))>0");params.push(q.q);}
+    let rows=db.prepare(`SELECT a.*,u.name AS owner_name FROM apps a LEFT JOIN users u ON u.id=a.owner_id WHERE ${where.join(' AND ')} ORDER BY a.updated_at DESC`).all(...params);
+    if(q.has_package||q.api_level||q.architecture||q.install||q.verified){
+      rows=rows.filter(a=>{
+        if(q.has_package||q.api_level||q.architecture||q.install){
+          const assets=db.prepare("SELECT s.id,s.metadata,v.install_method FROM assets s JOIN versions v ON v.id=s.version_id WHERE v.app_id=? AND v.status='published' AND s.status='published'").all(a.id);
+          if(q.has_package&&!assets.length)return false;
+          if((q.api_level||q.architecture||q.install)&&!assets.some(s=>{const m=json(s.metadata,{});return (!q.api_level||(Number.isInteger(m.min_api)&&m.min_api<=q.api_level))&&(!q.architecture||m.architectures?.includes(q.architecture))&&(!q.install||s.install_method===q.install);}))return false;
+        }
+        if(q.verified&&!db.prepare(`SELECT t.checks FROM tests t JOIN assets s ON s.id=t.asset_id JOIN versions v ON v.id=s.version_id WHERE t.app_id=? AND t.status='approved' AND s.status='published' AND v.status='published' ${q.device!=='all'?'AND v.device=?':''}`).all(...(q.device==='all'?[a.id]:[a.id,q.device])).some(t=>Object.values(json(t.checks,{})).every(Boolean)))return false;
+        return true;
+      });
+    }
+    if(q.sort==='downloads'){
+      const dlCount=q.device==='pc'?db.prepare("SELECT e.app_id,COUNT(*) AS n FROM events e JOIN assets s ON s.id=e.asset_id JOIN versions v ON v.id=s.version_id WHERE e.kind='download' AND v.device='pc' GROUP BY e.app_id").all():db.prepare("SELECT app_id,COUNT(*) AS n FROM events WHERE kind='download' GROUP BY app_id").all();
+      const dlMap=new Map(dlCount.map(r=>[r.app_id,r.n]));
+      rows.sort((a,b)=>(dlMap.get(b.id)||0)-(dlMap.get(a.id)||0));
+    }else if(q.sort==='favorites'){
+      const favMap=new Map(db.prepare('SELECT app_id,COUNT(*) AS n FROM favorites GROUP BY app_id').all().map(r=>[r.app_id,r.n]));
+      rows.sort((a,b)=>(favMap.get(b.id)||0)-(favMap.get(a.id)||0));
+    }else if(q.sort==='new'){
+      rows.sort((a,b)=>(b.published_at||'').localeCompare(a.published_at||''));
+    }
+    const items=rows.slice((q.page-1)*18,q.page*18).map(a=>{const item=serializeApp(db,a,req.user);if(q.device==='pc')item.stats.downloads=stats(db,a.id,'pc').downloads;return item;});
+    res.json({total:rows.length,page:q.page,items});
   });
   app.get('/api/apps/:key',(req,res)=>{
     const a=visibleApp(req.params.key,req.user);const own=a.owner_id===req.user?.id||['admin','reviewer'].includes(req.user?.role);

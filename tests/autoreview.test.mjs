@@ -93,21 +93,22 @@ test('check list flags every missing store signal', () => {
   assert.equal(stranger.checks.find((c) => c.id === 'developer').ok, false);
 });
 
-test('submit auto-publishes a store-only entry when the developer name matches the user name', async (t) => {
+test('submit runs store checks and keeps entry pending for manual review even when developer name matches', async (t) => {
   const e = await setup(t);
   const owner = await e.account('owner@auto.test', DEVELOPER);
   const created = (await owner.post('/api/apps', storeApp()).expect(201)).body;
   const submitted = (await owner.post(`/api/apps/${created.id}/submit`).expect(200)).body;
-  assert.equal(submitted.auto.status, 'published');
+  assert.equal(submitted.auto.status, 'manual');
+  assert.equal(submitted.auto.passed, true);
   assert.equal(submitted.auto.checks.every((c) => c.ok), true);
   const row = e.db.prepare('SELECT status,review_note,ownership_verified,published_at FROM apps WHERE id=?').get(created.id);
-  assert.equal(row.status, 'published');
-  assert.match(row.review_note, /自动审核通过/);
-  assert.ok(row.published_at);
-  assert.equal(row.ownership_verified, 0, '机器审核不代表归属已验证');
+  assert.equal(row.status, 'pending');
+  assert.match(row.review_note, /商店自动校验通过（待人工复核）/);
+  assert.equal(row.published_at, null);
+  assert.equal(row.ownership_verified, 0, '机器校验不代表归属已验证');
   const record = e.db.prepare("SELECT details FROM audits WHERE action='review.auto' AND object_id=?").get(created.id);
   assert.equal(JSON.parse(record.details).passed, true);
-  assert.equal((await request(e.app).get('/api/apps')).body.total, 1, '自动发布后前台可见');
+  assert.equal((await request(e.app).get('/api/apps')).body.total, 0, '需人工复核后才公开');
 });
 
 test('mismatched developer or unfinished store page falls back to manual review', async (t) => {

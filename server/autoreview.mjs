@@ -54,24 +54,22 @@ export function checkStoreEntry(preview, app, ownerName) {
 }
 
 /** 自动审核结论的审核备注文本。 */
-export function autoReviewNote(preview, checks, ownerName) {
+export function autoReviewNote(preview, checks, ownerName, timestamp = new Date().toISOString()) {
   const failed = checks.filter((c) => !c.ok);
-  const stamp = new Date().toISOString();
   const head = failed.length
     ? `自动审核未通过（转人工）：${failed.map((c) => `${c.label}（${c.detail}）`).join('；')}`
-    : '自动审核通过：商店链接校验全部通过';
+    : '商店自动校验通过（待人工复核）';
   return [
     head,
     `开发者=${preview?.source?.developer || '无'}，用户名=${ownerName || '无'}`,
     `商店版本=${preview?.source?.versionCode || '无'}，分类=${preview?.source?.kindName || '无'}，权限=${preview?.source?.permissionCount ?? 0} 项`,
     `商店链接=${preview?.fields?.store_url || '无'}`,
-    `traceId=${preview?.source?.traceId || '无'}，校验时间=${stamp}`,
+    `traceId=${preview?.source?.traceId || '无'}，校验时间=${timestamp}`,
   ].join(' · ');
 }
 
 /**
- * 提交审核时触发的自动审核。只有「纯商店条目」（没有任何版本记录）才走机器审核，
- * 上传过 HAP 的应用一律保持人工审核，因为包内容无法用商店页面证明。
+ * 提交审核时触发的商店预检。保留商店信息校验，但不直接自动上架，统一保持 pending 由人工复核。
  */
 export async function autoReviewApp(db, config, app, user) {
   if (!app.store_url) return { status: 'skipped', reason: '没有商店链接，转人工审核' };
@@ -89,12 +87,11 @@ export async function autoReviewApp(db, config, app, user) {
   }
 
   const { passed, checks } = checkStoreEntry(preview, app, user.name);
-  const note = autoReviewNote(preview, checks, user.name);
+  const note = autoReviewNote(preview, checks, user.name, config.timestamp());
   const details = { self: app.owner_id === user.id, auto: true, passed, checks, source: { ...preview.source, store_url: preview.fields?.store_url || '' } };
   transaction(db, () => {
-    if (passed) db.prepare("UPDATE apps SET status='published',review_note=?,updated_at=?,published_at=COALESCE(published_at,?) WHERE id=?").run(note, config.timestamp(), config.timestamp(), app.id);
-    else db.prepare('UPDATE apps SET review_note=?,updated_at=? WHERE id=?').run(note, config.timestamp(), app.id);
+    db.prepare('UPDATE apps SET review_note=?,updated_at=? WHERE id=?').run(note, config.timestamp(), app.id);
     audit(db, config, user, passed ? 'review.auto' : 'review.auto.blocked', app.id, details);
   });
-  return { status: passed ? 'published' : 'manual', note, checks };
+  return { status: 'manual', passed, note, checks };
 }
